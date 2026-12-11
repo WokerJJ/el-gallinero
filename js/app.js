@@ -1252,24 +1252,83 @@ function textoComprobanteVenta(grupo) {
   out.push('', '¡Gracias por tu compra!', '_Comprobante de control interno; no es factura electrónica de venta._');
   return out.join('\n');
 }
+// El comprobante dibujado como imagen PNG (lienzo del navegador, sin librerías). Devuelve el lienzo; el grupo ya debe tener su número.
+function dibujarComprobante(grupo) {
+  const neg = config.negocio, v0 = grupo[0], c = cliente(v0.clienteId);
+  const total = grupo.reduce((s, v) => s + v.total, 0), saldo = grupo.reduce((s, v) => s + debeVenta(v), 0), pagado = total - saldo;
+  const { credito, mixto, forma, medios } = resumenPagoGrupo(grupo);
+  const filas = grupo.map(v => {
+    const p = prod(v.productoId), panal = v.panales != null && v.panales > 0;
+    return [p ? p.name : 'Producto eliminado', panal ? `${cantTxt(v)} × ${money(v.precioPanal)}` : `${num(v.cantidad)}${p ? ' ' + p.unit : ''} × ${money(v.precio)}`, money(v.total)];
+  });
+  const W = 640, M = 36, E = 2; // ancho, margen y escala (2× para que se vea nítida en el teléfono)
+  const cab = [neg.nit ? `NIT / CC: ${neg.nit}` : '', [neg.direccion, neg.ciudad, neg.telefono].filter(Boolean).join(' · ')].filter(Boolean);
+  const pie = [`Forma de pago: ${forma}${medios.length ? ' · ' + medios.join(' y ') : ''}`];
+  if (credito) pie.push(`${mixto ? 'Pagado' : 'Abonado'}: ${money(pagado)}`);
+  const alto = 150 + cab.length * 22 + (c ? 28 : 0) + 46 + filas.length * 54 + 90 + pie.length * 26 + (credito ? 44 : 0) + 70;
+  const lienzo = document.createElement('canvas'); lienzo.width = W * E; lienzo.height = alto * E;
+  const g = lienzo.getContext('2d'); g.scale(E, E);
+  const fuente = (px, peso = 400) => { g.font = `${peso} ${px}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`; };
+  const texto = (t, x, y, o = {}) => { fuente(o.px || 16, o.peso); g.fillStyle = o.color || '#1f1a14'; g.textAlign = o.alinear || 'left'; g.fillText(recortar(t, o.max || W - 2 * M, o), x, y); };
+  const recortar = (t, max, o) => { fuente(o.px || 16, o.peso); t = String(t); if (g.measureText(t).width <= max) return t; while (t.length > 1 && g.measureText(t + '…').width > max) t = t.slice(0, -1); return t + '…'; };
+  g.fillStyle = '#fff8ea'; g.fillRect(0, 0, W, alto);
+  g.fillStyle = '#f07a1f'; g.fillRect(0, 0, W, 10);
+  let y = 54;
+  texto(neg.nombre || 'El Gallinero', M, y, { px: 26, peso: 800 }); y += 12;
+  cab.forEach(l => { y += 22; texto(l, M, y, { px: 14, color: '#5c5247' }); });
+  y += 34; texto('COMPROBANTE DE VENTA', M, y, { px: 13, peso: 700, color: '#a85a12' });
+  texto(`N° ${numeroTxt(v0.numero)}`, W - M, y, { px: 18, peso: 800, alinear: 'right', max: 260 });
+  y += 24; texto(`Fecha: ${verFecha(v0.fecha)}`, W - M, y, { px: 14, color: '#5c5247', alinear: 'right' });
+  if (c) texto(`Cliente: ${c.nombre}`, M, y, { px: 15, peso: 600, max: 330 });
+  y += 18; g.fillStyle = '#1f1a14'; g.fillRect(M, y, W - 2 * M, 2);
+  y += 30; texto('Detalle', M, y, { px: 13, peso: 700, color: '#a85a12' });
+  filas.forEach(([d, c2, t]) => {
+    y += 30; texto(d, M, y, { px: 16, peso: 600, max: W - 2 * M - 130 }); texto(t, W - M, y, { px: 16, peso: 700, alinear: 'right' });
+    y += 22; texto(c2, M, y, { px: 14, color: '#5c5247', max: W - 2 * M - 130 });
+    g.fillStyle = '#e6d9bd'; g.fillRect(M, y + 10, W - 2 * M, 1);
+  });
+  y += 46; texto('Total', M, y, { px: 20, peso: 800 }); texto(money(total), W - M, y, { px: 26, peso: 800, alinear: 'right' });
+  pie.forEach(l => { y += 28; texto(l, M, y, { px: 15, color: '#3a3128' }); });
+  if (credito) { y += 40; texto('Saldo pendiente', M, y, { px: 18, peso: 800, color: '#b3261e' }); texto(money(saldo), W - M, y, { px: 22, peso: 800, color: '#b3261e', alinear: 'right' }); }
+  y += 44; texto('¡Gracias por tu compra!', M, y, { px: 15, peso: 600 });
+  y += 22; texto('Comprobante de control interno; no es factura electrónica de venta.', M, y, { px: 12, color: '#7a6f61' });
+  return lienzo;
+}
+function imagenComprobante(grupo) {
+  return new Promise((ok, mal) => dibujarComprobante(grupo).toBlob(b => (b ? ok(b) : mal(new Error('sin imagen'))), 'image/png'));
+}
+// Compartir como imagen también emite el comprobante. El teléfono abre su menú de compartir (ahí eliges WhatsApp y el chat); donde no
+// existe (computador) la imagen se descarga para adjuntarla a mano.
+async function compartirComprobanteImagen(id) {
+  const actual = emitirParaCompartir(id); if (!actual) return;
+  try {
+    const grupo = grupoComprobante(actual);
+    if (await entregarArchivo(`comprobante-${numeroTxt(grupo[0].numero)}.png`, await imagenComprobante(grupo), 'image/png')) aviso('Imagen del comprobante lista');
+  } catch (e) { aviso('No se pudo crear la imagen del comprobante.', true); }
+}
 // Compartir también emite el comprobante: si aún no tiene número se le asigna (como al imprimir) y luego se abre WhatsApp con el
 // chat del cliente. Sin cliente o sin teléfono se abre WhatsApp para que elijas a quién enviarlo.
 // Un doble clic (o un toque repetido) en «Enviar por WhatsApp» no abre dos pestañas: se ignora el segundo si llega casi pegado al primero.
 let ultimoCompartir = 0;
-function compartirComprobante(id) {
-  const v = ventas.find(x => x.id === id); if (!v || Date.now() - ultimoCompartir < 1500) return;
+// Deja el comprobante con su número (si no lo tenía) y devuelve la venta; null si no existe, si es un clic repetido o si no se pudo guardar.
+function emitirParaCompartir(id) {
+  const v = ventas.find(x => x.id === id); if (!v || Date.now() - ultimoCompartir < 1500) return null;
   if (!v.numero) {
-    if (!numerarGrupo(grupoComprobante(v))) return aviso('No se pudo guardar el número del comprobante, así que no se compartió. Libera espacio e inténtalo de nuevo.', true);
+    if (!numerarGrupo(grupoComprobante(v))) { aviso('No se pudo guardar el número del comprobante, así que no se compartió. Libera espacio e inténtalo de nuevo.', true); return null; }
     abrirComprobante(id); repintar(); // ya con su número
   }
-  const actual = ventas.find(x => x.id === id), c = cliente(actual.clienteId);
   ultimoCompartir = Date.now();
+  return ventas.find(x => x.id === id);
+}
+function compartirComprobante(id) {
+  const actual = emitirParaCompartir(id); if (!actual) return;
+  const c = cliente(actual.clienteId);
   window.open(`https://wa.me/${c ? telWA(c.telefono) : ''}?text=${encodeURIComponent(textoComprobanteVenta(grupoComprobante(actual)))}`, '_blank', 'noopener');
 }
 // Abrir un comprobante NO gasta número: sin número es una vista previa (borrador). El número se asigna al imprimir o compartir.
 function abrirComprobante(id) {
   const v = ventas.find(x => x.id === id); if (!v) return;
-  hoja('Comprobante de venta', `${comprobanteHTML(grupoComprobante(v))}<div class="btn-row no-print"><button class="btn btn-wa" data-act="compartir-doc" data-id="${esc(v.id)}">Enviar por WhatsApp</button><button class="btn btn-teal" data-act="imprimir-doc" data-id="${esc(v.id)}">Imprimir</button><button class="btn btn-ghost" data-act="cerrar">Cerrar</button></div>`);
+  hoja('Comprobante de venta', `${comprobanteHTML(grupoComprobante(v))}<div class="btn-row no-print"><button class="btn btn-wa" data-act="compartir-doc" data-id="${esc(v.id)}">Enviar por WhatsApp</button><button class="btn btn-ghost" data-act="compartir-imagen" data-id="${esc(v.id)}">Enviar como imagen</button><button class="btn btn-teal" data-act="imprimir-doc" data-id="${esc(v.id)}">Imprimir</button><button class="btn btn-ghost" data-act="cerrar">Cerrar</button></div>`);
 }
 // Imprime un comprobante de venta: si aún no tiene número se le asigna antes (y si no se puede guardar, no se imprime).
 function imprimirComprobante(id) {
@@ -1399,7 +1458,7 @@ const usuarioActual = () => { const e = empleadoActual(); return e ? e.nombre : 
 const registroPor = () => (acceso.exigir ? { por: usuarioActual() } : {});
 
 // Cada acción de la app está en una de las dos listas (una prueba lo exige): lo que cualquiera puede hacer y lo que solo es del dueño.
-const ACCIONES_LIBRES = new Set(['ir', 'cerrar', 'paso', 'comprobante', 'comprobante-compra', 'compartir-doc', 'imprimir-doc', 'caja-gasto', 'caja-ingreso', 'caja-dia', 'cliente-nuevo', 'cliente-ver', 'cliente-wa', 'abonar', 'pagar', 'pagar-proveedor', 'pagar-compra-completa', 'lista-precios', 'lp-copiar', 'lp-wa', 'imprimir', 'entrada-modo', 'sesion-salir', 'turno-entrar', 'turno-recargar']);
+const ACCIONES_LIBRES = new Set(['ir', 'cerrar', 'paso', 'comprobante', 'comprobante-compra', 'compartir-doc', 'compartir-imagen', 'imprimir-doc', 'caja-gasto', 'caja-ingreso', 'caja-dia', 'cliente-nuevo', 'cliente-ver', 'cliente-wa', 'abonar', 'pagar', 'pagar-proveedor', 'pagar-compra-completa', 'lista-precios', 'lp-copiar', 'lp-wa', 'imprimir', 'entrada-modo', 'sesion-salir', 'turno-entrar', 'turno-recargar']);
 const ACCIONES_DUENO = new Set(['graf-tipo', 'caja-cierre', 'caja-anular', 'proveedor-nuevo', 'proveedor-ver', 'proveedor-editar', 'cliente-editar', 'venta-anular', 'entrada-anular', 'ajuste-anular', 'prod-nuevo', 'prod-editar', 'perdida', 'periodo', 'ref', 'csv', 'json-export', 'json-import', 'borrar-todo', 'sheets-enviar', 'sheets-restaurar', 'sheets-clientes', 'sheets-desconectar', 'sheets-script', 'sheets-ayuda', 'emp-nuevo', 'emp-pin', 'emp-activo', 'emp-exigir', 'emp-recargar', 'horas-rango', 'horas-recargar', 'horas-corregir', 'horas-agregar']);
 const VISTAS_DUENO = new Set(['productos', 'proveedores', 'graficos', 'reportes', 'respaldo', 'sheets', 'ajustes', 'empleados', 'horas']);
 // Quita de la pantalla lo que el empleado no puede usar (botones de anular, enlaces a vistas del dueño…).
@@ -2517,6 +2576,7 @@ const ACCIONES = {
   comprobante: el => abrirComprobante(Number(el.dataset.id)),
   'comprobante-compra': el => abrirComprobanteCompra(Number(el.dataset.id)),
   'compartir-doc': el => compartirComprobante(Number(el.dataset.id)),
+  'compartir-imagen': el => compartirComprobanteImagen(Number(el.dataset.id)),
   'imprimir-doc': el => { const id = el && el.dataset ? Number(el.dataset.id) : NaN; if (id && el.dataset.tipo === 'compra') imprimirComprobanteCompra(id); else if (id) imprimirComprobante(id); else imprimirDocumento(); },
   'caja-gasto': () => formMovimientoCaja('egreso'),
   'caja-ingreso': () => formMovimientoCaja('ingreso'),
