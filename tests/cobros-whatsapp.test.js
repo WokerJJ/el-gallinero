@@ -112,7 +112,8 @@ test('pantallas · el comprobante dice con qué se pagó, y no inventa el medio 
 });
 
 /* ---------- WhatsApp ---------- */
-const compartir = (a, id) => a.run(`ACCIONES['compartir-doc']({ dataset: { id: '${id}' } })`);
+// Cada llamada simula un clic aparte (pasado el tiempo de guarda contra el doble clic, que cobros-correcciones.test.js prueba).
+const compartir = (a, id) => { a.run('ultimoCompartir = 0'); return a.run(`ACCIONES['compartir-doc']({ dataset: { id: '${id}' } })`); };
 test('whatsapp · compartir abre el chat del cliente con el comprobante y le asigna su número', () => {
   const v = venta({ clienteId: 'c1', medio: 'transferencia' });
   const a = app({ ventas: [v], clientes: [cli()] }); const abiertas = capturar(a);

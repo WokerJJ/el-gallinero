@@ -117,7 +117,7 @@ const SANEAR = {
     const cantidad = rNum(r.cantidad), precio = rNum(r.precio), costoUnitario = rNum(r.costoUnitario, 0), total = rNum(r.total, cantidad * precio);
     const tipoPago = r.tipoPago == null ? 'contado' : (r.tipoPago === 'contado' || r.tipoPago === 'credito' ? r.tipoPago : mal());
     const abonos = r.abonos == null ? [] : Array.isArray(r.abonos) ? r.abonos.map(a => ({ fecha: rFecha(a.fecha), monto: rNum(a.monto), ...(medioOk(a.medio) ? { medio: a.medio } : {}) })) : mal(); // medio: cómo entró ese abono
-    return { id: rId(r.id), productoId: rSid(r.productoId), cantidad, descontado: rNum(r.descontado, cantidad), precio, total, costoUnitario, ganancia: rNum(r.ganancia, (precio - costoUnitario) * cantidad), fecha: rFecha(r.fecha), clienteId: r.clienteId == null || r.clienteId === '' ? null : rSid(r.clienteId), tipoPago, pagado: rNum(r.pagado, tipoPago === 'credito' ? 0 : total), abonos, ...(r.panales != null ? { panales: rNum(r.panales), precioPanal: rNum(r.precioPanal, 0) } : {}), ...(numeroOk(r.numero) ? { numero: r.numero } : {}), ...(medioOk(r.medio) ? { medio: r.medio } : {}), ...(typeof r.por === 'string' && r.por.trim() ? { por: r.por.trim().slice(0, 40) } : {}) };
+    return { id: rId(r.id), productoId: rSid(r.productoId), cantidad, descontado: rNum(r.descontado, cantidad), precio, total, costoUnitario, ganancia: rNum(r.ganancia, (precio - costoUnitario) * cantidad), fecha: rFecha(r.fecha), clienteId: r.clienteId == null || r.clienteId === '' ? null : rSid(r.clienteId), tipoPago, pagado: rNum(r.pagado, tipoPago === 'credito' ? 0 : total), abonos, ...(r.panales != null ? { panales: rNum(r.panales), precioPanal: rNum(r.precioPanal, 0) } : {}), ...(numeroOk(r.numero) ? { numero: r.numero } : {}), ...(medioOk(r.medio) ? { medio: r.medio } : {}), ...(fechaOk(r.fechaCobro) ? { fechaCobro: r.fechaCobro } : {}), ...(typeof r.por === 'string' && r.por.trim() ? { por: r.por.trim().slice(0, 40) } : {}) };
   },
 };
 function sanearConfig(c) {
@@ -627,9 +627,9 @@ MONTAR.vender = () => {
       const descontado = Math.min(p.stock, cantidad);
       p.stock -= descontado;
       let pagado = total; const abonos = [];
-      if (tipoPago === 'credito') { const ab = Math.min(redondear(abonoIn), total); pagado = ab; if (ab > 0) abonos.push({ fecha, monto: ab, medio: medioCobro }); }
+      if (tipoPago === 'credito') { const ab = Math.min(redondear(abonoIn), total); pagado = ab; if (ab > 0) abonos.push({ fecha: hoy(), monto: ab, medio: medioCobro }); } // el abono inicial entra hoy, sea cual sea la fecha de la venta
       const idVenta = nuevoId();
-      ventas.push({ id: idVenta, productoId: p.id, cantidad, descontado, precio, total, costoUnitario: p.cost || 0, ganancia: (precio - (p.cost || 0)) * cantidad, fecha, clienteId, tipoPago, pagado, abonos, ...(enPanal ? { panales: n, precioPanal: precioIn } : {}), ...(medioVenta ? { medio: medioVenta } : {}), ...registroPor() });
+      ventas.push({ id: idVenta, productoId: p.id, cantidad, descontado, precio, total, costoUnitario: p.cost || 0, ganancia: (precio - (p.cost || 0)) * cantidad, fecha, clienteId, tipoPago, pagado, abonos, ...(enPanal ? { panales: n, precioPanal: precioIn } : {}), ...(medioVenta ? { medio: medioVenta } : {}), ...(tipoPago === 'contado' ? { fechaCobro: hoy() } : {}), ...registroPor() });
       if (medioVenta === 'efectivo') anotarCaja('ingreso', pagado, `Venta · ${enPanal ? num(n) + ' panales' : num(cantidad)} ${p.name}`, 'venta', idVenta, 'venta');
     }, `Venta guardada · ${money(total)}`);
     memoVenta = { productoId: p.id, clienteId: clienteId || '', pago: tipoPago, medio: medioCobro };
@@ -1127,13 +1127,17 @@ VISTAS.graficos = () => {
 /* =============== Cobros por medio: efectivo (físico) y transferencia =============== */
 /* Separa el dinero que se cobró en la mano del que llegó por transferencia. Una venta de contado cuenta el día de la venta; una a
    crédito, el día de cada abono (así un abono de hoy a una venta vieja cuenta hoy). Un dato anterior sin medio se toma como efectivo,
-   igual que en la caja. Las ventas anuladas ya no están en `ventas`, así que no suman. */
+   igual que en la caja. Las ventas anuladas ya no están en `ventas`, así que no suman. El contado cuenta el día en que se cobró (`fechaCobro`,
+   que la caja también usa: hoy al registrar); un dato anterior sin ese campo cae a la fecha de la venta. */
+// Regla única de efectivo (caja y cobros): todo lo que no es transferencia, incluido un dato anterior sin medio. Lo cobrado de contado es `pagado`.
+const esEfectivo = medio => medio !== 'transferencia';
+const cobradoContado = v => v.pagado || 0;
 function cobrosPorMedio(desde, hasta) {
   const r = { efectivo: 0, transferencia: 0 };
-  const sumar = (medio, monto) => { r[medio === 'transferencia' ? 'transferencia' : 'efectivo'] += monto; };
+  const sumar = (medio, monto) => { r[esEfectivo(medio) ? 'efectivo' : 'transferencia'] += monto; };
   for (const v of ventas) {
     if (v.tipoPago === 'credito') (v.abonos || []).forEach(a => { if (a.fecha >= desde && a.fecha <= hasta) sumar(a.medio, a.monto); });
-    else if (v.fecha >= desde && v.fecha <= hasta) sumar(v.medio, v.pagado ?? v.total);
+    else { const dia = v.fechaCobro || v.fecha; if (dia >= desde && dia <= hasta) sumar(v.medio, cobradoContado(v)); }
   }
   r.efectivo = redondear(r.efectivo); r.transferencia = redondear(r.transferencia); r.total = redondear(r.efectivo + r.transferencia);
   return r;
@@ -1143,7 +1147,7 @@ const cobrosMedioHTML = (titulo, c) => `<section class="card cobros-medio"><h3>$
     <div class="stat teal"><div class="n">${money(c.efectivo)}</div><div class="l">Efectivo (en la mano)</div></div>
     <div class="stat"><div class="n">${money(c.transferencia)}</div><div class="l">Transferencia (en el banco)</div></div>
   </div>
-  <p class="muted" style="margin-top:10px">Total cobrado: ${money(c.total)}. El efectivo entra a la caja; las transferencias llegan a tu banco o Nequi y no cuentan al cerrar la caja.</p></section>`;
+  <p class="muted" style="margin-top:10px">Total cobrado: ${money(c.total)}, según las ventas anotadas. El saldo de la caja se cuenta desde sus movimientos, así que una venta hecha antes de activarla no suma ahí. Las transferencias llegan a tu banco o Nequi y no cuentan al cerrar la caja.</p></section>`;
 
 /* =============== Comprobante de venta =============== */
 /* Documento formal para imprimir: encabezado del negocio, número consecutivo, cliente, detalle, totales, saldo y firmas.
@@ -1179,10 +1183,16 @@ function mediosDeGrupo(grupo) {
   grupo.forEach(v => (v.tipoPago === 'credito' ? (v.abonos || []).map(a => a.medio) : [v.medio]).forEach(m => { if (medioOk(m)) hay.add(m); }));
   return ['efectivo', 'transferencia'].filter(m => hay.has(m)).map(m => (m === 'transferencia' ? 'Transferencia' : 'Efectivo'));
 }
+// Cómo se pagó el grupo, para el comprobante impreso y el de WhatsApp (que así dicen lo mismo): si hay crédito, si mezcla contado y crédito,
+// cómo se llama la fila de medios (solo un grupo a crédito puro habla de «abonos») y con qué medios se cobró.
+function resumenPagoGrupo(grupo) {
+  const credito = grupo.some(v => v.tipoPago === 'credito'), mixto = credito && grupo.some(v => v.tipoPago !== 'credito');
+  return { credito, mixto, forma: mixto ? 'Contado y crédito' : credito ? 'Crédito' : 'Contado', etiqueta: credito && !mixto ? 'Abonos en' : 'Pagó con', medios: mediosDeGrupo(grupo) };
+}
 function comprobanteHTML(grupo) {
   const neg = config.negocio, v0 = grupo[0], c = cliente(v0.clienteId);
   const total = grupo.reduce((s, v) => s + v.total, 0), saldo = grupo.reduce((s, v) => s + debeVenta(v), 0), pagado = total - saldo;
-  const credito = grupo.some(v => v.tipoPago === 'credito'), medios = mediosDeGrupo(grupo);
+  const { credito, forma, etiqueta, medios } = resumenPagoGrupo(grupo);
   const filas = grupo.map(v => {
     const p = prod(v.productoId), panal = v.panales != null && v.panales > 0;
     return `<tr><td>${esc(p ? p.name : 'Producto eliminado')}${panal ? `<small> · panal de ${num(v.cantidad / v.panales)} u.</small>` : ''}</td><td class="num">${panal ? num(v.panales) + (v.panales === 1 ? ' panal' : ' panales') : num(v.cantidad) + ' ' + esc(p ? p.unit : '')}</td><td class="num">${money(panal ? v.precioPanal : v.precio)}</td><td class="num">${money(v.total)}</td></tr>`;
@@ -1199,8 +1209,8 @@ function comprobanteHTML(grupo) {
       <div><strong>${esc(c ? c.nombre : 'Consumidor final (mostrador)')}</strong></div>${c ? linea('Cédula / NIT: ', c.documento) + linea('Teléfono: ', c.telefono) + linea('Dirección / notas: ', c.notas) : ''}</section>
     <table class="doc-tabla"><thead><tr><th>Descripción</th><th class="num">Cantidad</th><th class="num">V. unitario</th><th class="num">V. total</th></tr></thead><tbody>${filas}</tbody></table>
     <div class="doc-totales">
-      <div><span>Forma de pago</span><strong>${credito ? 'Crédito' : 'Contado'}</strong></div>
-      ${medios.length ? `<div><span>${credito ? 'Abonos en' : 'Pagó con'}</span><strong>${medios.join(' y ')}</strong></div>` : ''}
+      <div><span>Forma de pago</span><strong>${forma}</strong></div>
+      ${medios.length ? `<div><span>${etiqueta}</span><strong>${medios.join(' y ')}</strong></div>` : ''}
       <div><span>Total</span><strong>${money(total)}</strong></div>
       ${credito ? `<div><span>Abonado</span><strong>${money(pagado)}</strong></div><div class="doc-saldo"><span>Saldo pendiente</span><strong>${money(saldo)}</strong></div>` : ''}
     </div>
@@ -1224,7 +1234,7 @@ function comprobantePagoHTML(provId, pagado, detalle) {
 function textoComprobanteVenta(grupo) {
   const neg = config.negocio, v0 = grupo[0], c = cliente(v0.clienteId);
   const total = grupo.reduce((s, v) => s + v.total, 0), saldo = grupo.reduce((s, v) => s + debeVenta(v), 0), pagado = total - saldo;
-  const credito = grupo.some(v => v.tipoPago === 'credito'), medios = mediosDeGrupo(grupo);
+  const { credito, mixto, forma, medios } = resumenPagoGrupo(grupo);
   const out = [`*${neg.nombre || 'El Gallinero'}*`];
   if (neg.nit) out.push(`NIT / CC: ${neg.nit}`);
   const donde = [neg.direccion, neg.ciudad, neg.telefono].filter(Boolean).join(' · ');
@@ -1237,20 +1247,23 @@ function textoComprobanteVenta(grupo) {
     out.push(`• ${p ? p.name : 'Producto eliminado'}: ${panal ? `${cantTxt(v)} × ${money(v.precioPanal)}` : `${num(v.cantidad)}${p ? ' ' + p.unit : ''} × ${money(v.precio)}`} = ${money(v.total)}`);
   });
   out.push('', `*Total: ${money(total)}*`);
-  if (credito) out.push('Forma de pago: Crédito', `Abonado: ${money(pagado)}${medios.length ? ' (' + medios.join(' y ').toLowerCase() + ')' : ''}`, `*Saldo pendiente: ${money(saldo)}*`);
-  else out.push(`Forma de pago: Contado${medios.length ? ' · ' + medios.join(' y ') : ''}`);
+  if (credito) out.push(`Forma de pago: ${forma}`, `${mixto ? 'Pagado' : 'Abonado'}: ${money(pagado)}${medios.length ? ' (' + medios.join(' y ').toLowerCase() + ')' : ''}`, `*Saldo pendiente: ${money(saldo)}*`);
+  else out.push(`Forma de pago: ${forma}${medios.length ? ' · ' + medios.join(' y ') : ''}`);
   out.push('', '¡Gracias por tu compra!', '_Comprobante de control interno; no es factura electrónica de venta._');
   return out.join('\n');
 }
 // Compartir también emite el comprobante: si aún no tiene número se le asigna (como al imprimir) y luego se abre WhatsApp con el
 // chat del cliente. Sin cliente o sin teléfono se abre WhatsApp para que elijas a quién enviarlo.
+// Un doble clic (o un toque repetido) en «Enviar por WhatsApp» no abre dos pestañas: se ignora el segundo si llega casi pegado al primero.
+let ultimoCompartir = 0;
 function compartirComprobante(id) {
-  const v = ventas.find(x => x.id === id); if (!v) return;
+  const v = ventas.find(x => x.id === id); if (!v || Date.now() - ultimoCompartir < 1500) return;
   if (!v.numero) {
     if (!numerarGrupo(grupoComprobante(v))) return aviso('No se pudo guardar el número del comprobante, así que no se compartió. Libera espacio e inténtalo de nuevo.', true);
     abrirComprobante(id); repintar(); // ya con su número
   }
   const actual = ventas.find(x => x.id === id), c = cliente(actual.clienteId);
+  ultimoCompartir = Date.now();
   window.open(`https://wa.me/${c ? telWA(c.telefono) : ''}?text=${encodeURIComponent(textoComprobanteVenta(grupoComprobante(actual)))}`, '_blank', 'noopener');
 }
 // Abrir un comprobante NO gasta número: sin número es una vista previa (borrador). El número se asigna al imprimir o compartir.
@@ -1752,7 +1765,7 @@ function salidaNetaCaja(ref, refTipo) {
 // ¿Se anotó algo en la caja para esta venta o compra? Si no, es anterior a la caja (o se pagó con dinero ajeno a ella).
 const tieneAsientos = (ref, refTipo) => movimientos.some(m => m.ref === ref && m.refTipo === refTipo);
 // Efectivo que se cobró de una venta (lo que debió entrar a la caja): un abono sin medio (dato anterior) se toma como efectivo.
-const efectivoDeVenta = v => (v.tipoPago === 'credito' ? redondear((v.abonos || []).filter(a => a.medio !== 'transferencia').reduce((s, a) => s + a.monto, 0)) : (v.medio === 'transferencia' ? 0 : (v.pagado || 0)));
+const efectivoDeVenta = v => (v.tipoPago === 'credito' ? redondear((v.abonos || []).filter(a => esEfectivo(a.medio)).reduce((s, a) => s + a.monto, 0)) : (esEfectivo(v.medio) ? cobradoContado(v) : 0));
 const badgeCierre = c => (c.diferencia === 0 ? '<span class="badge ok">Cuadró</span>' : `<span class="badge ${c.diferencia > 0 ? 'low' : 'out'}">${c.diferencia > 0 ? 'Sobran' : 'Faltan'} ${money(Math.abs(c.diferencia))}</span>`);
 
 let cajaDia = '';
