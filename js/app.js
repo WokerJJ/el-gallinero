@@ -1299,12 +1299,27 @@ function imagenComprobante(grupo) {
 }
 // Compartir como imagen también emite el comprobante. El teléfono abre su menú de compartir (ahí eliges WhatsApp y el chat); donde no
 // existe (computador) la imagen se descarga para adjuntarla a mano.
+// La imagen se prepara al abrir el comprobante (una sola entrada) para que el menú de compartir se abra casi al instante del toque:
+// en iPhone, esperar el dibujo antes de llamar a share() hace perder el permiso del gesto. La firma invalida la imagen si cambian los datos.
+let imagenPreparada = null, generandoImagen = false;
+const firmaComprobante = grupo => JSON.stringify([grupo, config.negocio, cliente(grupo[0].clienteId), grupo.map(v => { const p = prod(v.productoId); return p ? [p.name, p.unit] : null; })]);
+function imagenDelGrupo(grupo) {
+  const firma = firmaComprobante(grupo);
+  if (imagenPreparada && imagenPreparada.firma === firma) return imagenPreparada.promesa;
+  const promesa = imagenComprobante(grupo), mia = { firma, promesa };
+  imagenPreparada = mia;
+  promesa.catch(() => { if (imagenPreparada === mia) imagenPreparada = null; }); // no se guarda un fallo; tampoco queda sin atender
+  return promesa;
+}
 async function compartirComprobanteImagen(id) {
-  const actual = emitirParaCompartir(id); if (!actual) return;
+  if (generandoImagen) return aviso('Un momento…');
+  generandoImagen = true;
   try {
+    const actual = emitirParaCompartir(id); if (!actual) return;
     const grupo = grupoComprobante(actual);
-    if (await entregarArchivo(`comprobante-${numeroTxt(grupo[0].numero)}.png`, await imagenComprobante(grupo), 'image/png')) aviso('Imagen del comprobante lista');
+    if (await entregarArchivo(`comprobante-${numeroTxt(grupo[0].numero)}.png`, await imagenDelGrupo(grupo), 'image/png', true)) aviso('Imagen del comprobante lista');
   } catch (e) { aviso('No se pudo crear la imagen del comprobante.', true); }
+  finally { generandoImagen = false; }
 }
 // Compartir también emite el comprobante: si aún no tiene número se le asigna (como al imprimir) y luego se abre WhatsApp con el
 // chat del cliente. Sin cliente o sin teléfono se abre WhatsApp para que elijas a quién enviarlo.
@@ -1312,7 +1327,8 @@ async function compartirComprobanteImagen(id) {
 let ultimoCompartir = 0;
 // Deja el comprobante con su número (si no lo tenía) y devuelve la venta; null si no existe, si es un clic repetido o si no se pudo guardar.
 function emitirParaCompartir(id) {
-  const v = ventas.find(x => x.id === id); if (!v || Date.now() - ultimoCompartir < 1500) return null;
+  const v = ventas.find(x => x.id === id); if (!v) return null;
+  if (Date.now() - ultimoCompartir < 1500) { aviso('Un momento…'); return null; }
   if (!v.numero) {
     if (!numerarGrupo(grupoComprobante(v))) { aviso('No se pudo guardar el número del comprobante, así que no se compartió. Libera espacio e inténtalo de nuevo.', true); return null; }
     abrirComprobante(id); repintar(); // ya con su número
@@ -1329,6 +1345,7 @@ function compartirComprobante(id) {
 function abrirComprobante(id) {
   const v = ventas.find(x => x.id === id); if (!v) return;
   hoja('Comprobante de venta', `${comprobanteHTML(grupoComprobante(v))}<div class="btn-row no-print"><button class="btn btn-wa" data-act="compartir-doc" data-id="${esc(v.id)}">Enviar por WhatsApp</button><button class="btn btn-ghost" data-act="compartir-imagen" data-id="${esc(v.id)}">Enviar como imagen</button><button class="btn btn-teal" data-act="imprimir-doc" data-id="${esc(v.id)}">Imprimir</button><button class="btn btn-ghost" data-act="cerrar">Cerrar</button></div>`);
+  if (v.numero) { try { imagenDelGrupo(grupoComprobante(v)); } catch { /* sin lienzo: se dibujará al tocar */ } }
 }
 // Imprime un comprobante de venta: si aún no tiene número se le asigna antes (y si no se puede guardar, no se imprime).
 function imprimirComprobante(id) {
@@ -2101,12 +2118,17 @@ function csvTodo() {
   // BOM para que Excel respete las tildes; «;» porque Excel en español lo usa como separador.
   return '﻿' + f.map(r => r.map(csvCelda).join(';')).join('\r\n');
 }
-async function entregarArchivo(nombre, contenido, tipo) {
+// `reintentable` (la imagen del comprobante): si el menú de compartir falla por algo que no sea cancelar (p. ej. iPhone sin gesto), no se
+// descarga a escondidas: se pide tocar de nuevo.
+async function entregarArchivo(nombre, contenido, tipo, reintentable = false) {
   const blob = new Blob([contenido], { type: tipo });
   try {
     const file = new File([blob], nombre, { type: tipo });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: nombre }); return true; }
-  } catch (e) { if (e && e.name === 'AbortError') return false; }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return false;
+    if (reintentable) { aviso('Toca de nuevo para compartir la imagen'); return false; }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
