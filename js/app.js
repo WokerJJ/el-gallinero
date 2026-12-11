@@ -117,7 +117,7 @@ const SANEAR = {
     const cantidad = rNum(r.cantidad), precio = rNum(r.precio), costoUnitario = rNum(r.costoUnitario, 0), total = rNum(r.total, cantidad * precio);
     const tipoPago = r.tipoPago == null ? 'contado' : (r.tipoPago === 'contado' || r.tipoPago === 'credito' ? r.tipoPago : mal());
     const abonos = r.abonos == null ? [] : Array.isArray(r.abonos) ? r.abonos.map(a => ({ fecha: rFecha(a.fecha), monto: rNum(a.monto), ...(medioOk(a.medio) ? { medio: a.medio } : {}) })) : mal(); // medio: cómo entró ese abono
-    return { id: rId(r.id), productoId: rSid(r.productoId), cantidad, descontado: rNum(r.descontado, cantidad), precio, total, costoUnitario, ganancia: rNum(r.ganancia, (precio - costoUnitario) * cantidad), fecha: rFecha(r.fecha), clienteId: r.clienteId == null || r.clienteId === '' ? null : rSid(r.clienteId), tipoPago, pagado: rNum(r.pagado, tipoPago === 'credito' ? 0 : total), abonos, ...(r.panales != null ? { panales: rNum(r.panales), precioPanal: rNum(r.precioPanal, 0) } : {}), ...(numeroOk(r.numero) ? { numero: r.numero } : {}), ...(medioOk(r.medio) ? { medio: r.medio } : {}), ...(typeof r.por === 'string' && r.por.trim() ? { por: r.por.trim().slice(0, 40) } : {}) };
+    return { id: rId(r.id), productoId: rSid(r.productoId), cantidad, descontado: rNum(r.descontado, cantidad), precio, total, costoUnitario, ganancia: rNum(r.ganancia, (precio - costoUnitario) * cantidad), fecha: rFecha(r.fecha), clienteId: r.clienteId == null || r.clienteId === '' ? null : rSid(r.clienteId), tipoPago, pagado: rNum(r.pagado, tipoPago === 'credito' ? 0 : total), abonos, ...(r.panales != null ? { panales: rNum(r.panales), precioPanal: rNum(r.precioPanal, 0) } : {}), ...(numeroOk(r.numero) ? { numero: r.numero } : {}), ...(medioOk(r.medio) ? { medio: r.medio } : {}), ...(fechaOk(r.fechaCobro) ? { fechaCobro: r.fechaCobro } : {}), ...(typeof r.por === 'string' && r.por.trim() ? { por: r.por.trim().slice(0, 40) } : {}) };
   },
 };
 function sanearConfig(c) {
@@ -443,6 +443,7 @@ const opcionesProductos = (sel, conStock = true) => products.map(p => `<option v
 /* =============== Inicio =============== */
 VISTAS.inicio = () => {
   const dueno = esDueno(); // el empleado no ve ganancias, deudas ni la semana
+  const cobrosHoy = cobrosPorMedio(hoy(), hoy());
   const h = hoy();
   const vh = ventas.filter(v => v.fecha === h);
   const total = vh.reduce((s, v) => s + v.total, 0);
@@ -486,6 +487,10 @@ VISTAS.inicio = () => {
         ${dueno ? `<div class="stat teal"><div class="n ${gan < 0 ? 'neg' : ''}">${money(gan)}</div><div class="l">Ganancia hoy</div></div>` : ''}
         <div class="stat"><div class="n">${num(vh.reduce((s, v) => s + v.cantidad, 0))}</div><div class="l">Unidades vendidas</div></div>
         ${dueno ? `<div class="stat ${deuda > 0 ? 'red' : ''}"><div class="n">${money(deuda)}</div><div class="l">Me deben</div></div>` : ''}
+      </div>
+      <div class="stats" style="margin-top:10px">
+        <div class="stat teal"><div class="n">${money(cobrosHoy.efectivo)}</div><div class="l">Cobrado en efectivo</div></div>
+        <div class="stat"><div class="n">${money(cobrosHoy.transferencia)}</div><div class="l">Cobrado por transferencia</div></div>
       </div>
       ${dueno && deuda > 0 ? '<button class="btn btn-sm btn-ghost" style="margin-top:12px" data-act="ir" data-v="clientes">Ver quién me debe</button>' : ''}
       ${dueno && deudaProv > 0 ? `<div class="stat red" style="margin-top:12px"><div class="n">${money(deudaProv)}</div><div class="l">Debo a proveedores</div></div><button class="btn btn-sm btn-ghost" style="margin-top:12px" data-act="ir" data-v="proveedores">Ver cuentas por pagar</button>` : ''}
@@ -622,9 +627,9 @@ MONTAR.vender = () => {
       const descontado = Math.min(p.stock, cantidad);
       p.stock -= descontado;
       let pagado = total; const abonos = [];
-      if (tipoPago === 'credito') { const ab = Math.min(redondear(abonoIn), total); pagado = ab; if (ab > 0) abonos.push({ fecha, monto: ab, medio: medioCobro }); }
+      if (tipoPago === 'credito') { const ab = Math.min(redondear(abonoIn), total); pagado = ab; if (ab > 0) abonos.push({ fecha: hoy(), monto: ab, medio: medioCobro }); } // el abono inicial entra hoy, sea cual sea la fecha de la venta
       const idVenta = nuevoId();
-      ventas.push({ id: idVenta, productoId: p.id, cantidad, descontado, precio, total, costoUnitario: p.cost || 0, ganancia: (precio - (p.cost || 0)) * cantidad, fecha, clienteId, tipoPago, pagado, abonos, ...(enPanal ? { panales: n, precioPanal: precioIn } : {}), ...(medioVenta ? { medio: medioVenta } : {}), ...registroPor() });
+      ventas.push({ id: idVenta, productoId: p.id, cantidad, descontado, precio, total, costoUnitario: p.cost || 0, ganancia: (precio - (p.cost || 0)) * cantidad, fecha, clienteId, tipoPago, pagado, abonos, ...(enPanal ? { panales: n, precioPanal: precioIn } : {}), ...(medioVenta ? { medio: medioVenta } : {}), ...(tipoPago === 'contado' ? { fechaCobro: hoy() } : {}), ...registroPor() });
       if (medioVenta === 'efectivo') anotarCaja('ingreso', pagado, `Venta · ${enPanal ? num(n) + ' panales' : num(cantidad)} ${p.name}`, 'venta', idVenta, 'venta');
     }, `Venta guardada · ${money(total)}`);
     memoVenta = { productoId: p.id, clienteId: clienteId || '', pago: tipoPago, medio: medioCobro };
@@ -860,10 +865,15 @@ function formAbono({ clienteId, ventaId }) {
   }));
 }
 
+// Número listo para wa.me: solo dígitos, y a los celulares de Colombia (10 dígitos que empiezan por 3) se les antepone el 57.
+function telWA(telefono) {
+  let tel = String(telefono || '').replace(/\D/g, '');
+  if (tel.length === 10 && tel[0] === '3') tel = '57' + tel;
+  return tel;
+}
 function whatsapp(id) {
   const c = cliente(id); if (!c || !c.telefono) return aviso('El cliente no tiene teléfono', true);
-  let tel = c.telefono.replace(/\D/g, '');
-  if (tel.length === 10 && tel[0] === '3') tel = '57' + tel; // celulares de Colombia
+  const tel = telWA(c.telefono);
   const d = deudaCliente(id);
   let msg = `Hola ${c.nombre}, te escribo de El Gallinero.\n\n`;
   if (d > 0) {
@@ -1114,6 +1124,31 @@ VISTAS.graficos = () => {
     : '<section class="card"><p class="empty">Todavía no hay ventas ni compras en este período. Cuando registres movimientos, aquí verás cómo van tus ganancias.</p></section>'}`;
 };
 
+/* =============== Cobros por medio: efectivo (físico) y transferencia =============== */
+/* Separa el dinero que se cobró en la mano del que llegó por transferencia. Una venta de contado cuenta el día de la venta; una a
+   crédito, el día de cada abono (así un abono de hoy a una venta vieja cuenta hoy). Un dato anterior sin medio se toma como efectivo,
+   igual que en la caja. Las ventas anuladas ya no están en `ventas`, así que no suman. El contado cuenta el día en que se cobró (`fechaCobro`,
+   que la caja también usa: hoy al registrar); un dato anterior sin ese campo cae a la fecha de la venta. */
+// Regla única de efectivo (caja y cobros): todo lo que no es transferencia, incluido un dato anterior sin medio. Lo cobrado de contado es `pagado`.
+const esEfectivo = medio => medio !== 'transferencia';
+const cobradoContado = v => v.pagado || 0;
+function cobrosPorMedio(desde, hasta) {
+  const r = { efectivo: 0, transferencia: 0 };
+  const sumar = (medio, monto) => { r[esEfectivo(medio) ? 'efectivo' : 'transferencia'] += monto; };
+  for (const v of ventas) {
+    if (v.tipoPago === 'credito') (v.abonos || []).forEach(a => { if (a.fecha >= desde && a.fecha <= hasta) sumar(a.medio, a.monto); });
+    else { const dia = v.fechaCobro || v.fecha; if (dia >= desde && dia <= hasta) sumar(v.medio, cobradoContado(v)); }
+  }
+  r.efectivo = redondear(r.efectivo); r.transferencia = redondear(r.transferencia); r.total = redondear(r.efectivo + r.transferencia);
+  return r;
+}
+const cobrosMedioHTML = (titulo, c) => `<section class="card cobros-medio"><h3>${titulo}</h3>
+  <div class="stats">
+    <div class="stat teal"><div class="n">${money(c.efectivo)}</div><div class="l">Efectivo (en la mano)</div></div>
+    <div class="stat"><div class="n">${money(c.transferencia)}</div><div class="l">Transferencia (en el banco)</div></div>
+  </div>
+  <p class="muted" style="margin-top:10px">Total cobrado: ${money(c.total)}, según las ventas anotadas. El saldo de la caja se cuenta desde sus movimientos, así que una venta hecha antes de activarla no suma ahí. Las transferencias llegan a tu banco o Nequi y no cuentan al cerrar la caja.</p></section>`;
+
 /* =============== Comprobante de venta =============== */
 /* Documento formal para imprimir: encabezado del negocio, número consecutivo, cliente, detalle, totales, saldo y firmas.
    Es una base de control interno que ya reúne los datos que pide una factura (emisor, adquirente, consecutivo, detalle,
@@ -1142,10 +1177,22 @@ function numerarGrupo(grupo) {
   const ids = new Set(grupo.map(x => x.id));
   return aplicar(() => { ventas.forEach(x => { if (ids.has(x.id)) x.numero = n; }); config.consecutivo = n + 1; }, '');
 }
+// Medios con que se pagó el grupo, solo los que quedaron anotados (un dato anterior sin medio no se adivina).
+function mediosDeGrupo(grupo) {
+  const hay = new Set();
+  grupo.forEach(v => (v.tipoPago === 'credito' ? (v.abonos || []).map(a => a.medio) : [v.medio]).forEach(m => { if (medioOk(m)) hay.add(m); }));
+  return ['efectivo', 'transferencia'].filter(m => hay.has(m)).map(m => (m === 'transferencia' ? 'Transferencia' : 'Efectivo'));
+}
+// Cómo se pagó el grupo, para el comprobante impreso y el de WhatsApp (que así dicen lo mismo): si hay crédito, si mezcla contado y crédito,
+// cómo se llama la fila de medios (solo un grupo a crédito puro habla de «abonos») y con qué medios se cobró.
+function resumenPagoGrupo(grupo) {
+  const credito = grupo.some(v => v.tipoPago === 'credito'), mixto = credito && grupo.some(v => v.tipoPago !== 'credito');
+  return { credito, mixto, forma: mixto ? 'Contado y crédito' : credito ? 'Crédito' : 'Contado', etiqueta: credito && !mixto ? 'Abonos en' : 'Pagó con', medios: mediosDeGrupo(grupo) };
+}
 function comprobanteHTML(grupo) {
   const neg = config.negocio, v0 = grupo[0], c = cliente(v0.clienteId);
   const total = grupo.reduce((s, v) => s + v.total, 0), saldo = grupo.reduce((s, v) => s + debeVenta(v), 0), pagado = total - saldo;
-  const credito = grupo.some(v => v.tipoPago === 'credito');
+  const { credito, forma, etiqueta, medios } = resumenPagoGrupo(grupo);
   const filas = grupo.map(v => {
     const p = prod(v.productoId), panal = v.panales != null && v.panales > 0;
     return `<tr><td>${esc(p ? p.name : 'Producto eliminado')}${panal ? `<small> · panal de ${num(v.cantidad / v.panales)} u.</small>` : ''}</td><td class="num">${panal ? num(v.panales) + (v.panales === 1 ? ' panal' : ' panales') : num(v.cantidad) + ' ' + esc(p ? p.unit : '')}</td><td class="num">${money(panal ? v.precioPanal : v.precio)}</td><td class="num">${money(v.total)}</td></tr>`;
@@ -1156,13 +1203,14 @@ function comprobanteHTML(grupo) {
   return `<article class="doc">
     <header class="doc-head">
       <div class="doc-emisor"><h2>${esc(neg.nombre || 'El Gallinero')}</h2>${linea('NIT / CC: ', neg.nit)}${linea('', neg.direccion)}${linea('', [neg.ciudad, neg.telefono].filter(Boolean).join(' · '))}</div>
-      <div class="doc-num"><div class="doc-tipo">COMPROBANTE DE VENTA</div><div class="doc-n">${v0.numero ? 'N° ' + esc(numeroTxt(v0.numero)) : 'Borrador · el número se asigna al imprimir'}</div><div>Fecha: ${verFecha(v0.fecha)}</div></div>
+      <div class="doc-num"><div class="doc-tipo">COMPROBANTE DE VENTA</div><div class="doc-n">${v0.numero ? 'N° ' + esc(numeroTxt(v0.numero)) : 'Borrador · el número se asigna al imprimir o compartir'}</div><div>Fecha: ${verFecha(v0.fecha)}</div></div>
     </header>
     <section class="doc-cliente"><h3>Cliente</h3>
       <div><strong>${esc(c ? c.nombre : 'Consumidor final (mostrador)')}</strong></div>${c ? linea('Cédula / NIT: ', c.documento) + linea('Teléfono: ', c.telefono) + linea('Dirección / notas: ', c.notas) : ''}</section>
     <table class="doc-tabla"><thead><tr><th>Descripción</th><th class="num">Cantidad</th><th class="num">V. unitario</th><th class="num">V. total</th></tr></thead><tbody>${filas}</tbody></table>
     <div class="doc-totales">
-      <div><span>Forma de pago</span><strong>${credito ? 'Crédito' : 'Contado'}</strong></div>
+      <div><span>Forma de pago</span><strong>${forma}</strong></div>
+      ${medios.length ? `<div><span>${etiqueta}</span><strong>${medios.join(' y ')}</strong></div>` : ''}
       <div><span>Total</span><strong>${money(total)}</strong></div>
       ${credito ? `<div><span>Abonado</span><strong>${money(pagado)}</strong></div><div class="doc-saldo"><span>Saldo pendiente</span><strong>${money(saldo)}</strong></div>` : ''}
     </div>
@@ -1182,10 +1230,46 @@ function comprobantePagoHTML(provId, pagado, detalle) {
     <div class="doc-firmas"><div>Paga</div><div>Recibe</div></div>
   </article>`;
 }
-// Abrir un comprobante NO gasta número: sin número es una vista previa (borrador). El número se asigna al imprimir.
+// El comprobante de venta escrito como mensaje de WhatsApp (*negrita*, _cursiva_). El grupo ya debe tener su número.
+function textoComprobanteVenta(grupo) {
+  const neg = config.negocio, v0 = grupo[0], c = cliente(v0.clienteId);
+  const total = grupo.reduce((s, v) => s + v.total, 0), saldo = grupo.reduce((s, v) => s + debeVenta(v), 0), pagado = total - saldo;
+  const { credito, mixto, forma, medios } = resumenPagoGrupo(grupo);
+  const out = [`*${neg.nombre || 'El Gallinero'}*`];
+  if (neg.nit) out.push(`NIT / CC: ${neg.nit}`);
+  const donde = [neg.direccion, neg.ciudad, neg.telefono].filter(Boolean).join(' · ');
+  if (donde) out.push(donde);
+  out.push('', `*Comprobante de venta N° ${numeroTxt(v0.numero)}*`, `Fecha: ${verFecha(v0.fecha)}`);
+  if (c) out.push(`Cliente: ${c.nombre}`);
+  out.push('', '*Detalle*');
+  grupo.forEach(v => {
+    const p = prod(v.productoId), panal = v.panales != null && v.panales > 0;
+    out.push(`• ${p ? p.name : 'Producto eliminado'}: ${panal ? `${cantTxt(v)} × ${money(v.precioPanal)}` : `${num(v.cantidad)}${p ? ' ' + p.unit : ''} × ${money(v.precio)}`} = ${money(v.total)}`);
+  });
+  out.push('', `*Total: ${money(total)}*`);
+  if (credito) out.push(`Forma de pago: ${forma}`, `${mixto ? 'Pagado' : 'Abonado'}: ${money(pagado)}${medios.length ? ' (' + medios.join(' y ').toLowerCase() + ')' : ''}`, `*Saldo pendiente: ${money(saldo)}*`);
+  else out.push(`Forma de pago: ${forma}${medios.length ? ' · ' + medios.join(' y ') : ''}`);
+  out.push('', '¡Gracias por tu compra!', '_Comprobante de control interno; no es factura electrónica de venta._');
+  return out.join('\n');
+}
+// Compartir también emite el comprobante: si aún no tiene número se le asigna (como al imprimir) y luego se abre WhatsApp con el
+// chat del cliente. Sin cliente o sin teléfono se abre WhatsApp para que elijas a quién enviarlo.
+// Un doble clic (o un toque repetido) en «Enviar por WhatsApp» no abre dos pestañas: se ignora el segundo si llega casi pegado al primero.
+let ultimoCompartir = 0;
+function compartirComprobante(id) {
+  const v = ventas.find(x => x.id === id); if (!v || Date.now() - ultimoCompartir < 1500) return;
+  if (!v.numero) {
+    if (!numerarGrupo(grupoComprobante(v))) return aviso('No se pudo guardar el número del comprobante, así que no se compartió. Libera espacio e inténtalo de nuevo.', true);
+    abrirComprobante(id); repintar(); // ya con su número
+  }
+  const actual = ventas.find(x => x.id === id), c = cliente(actual.clienteId);
+  ultimoCompartir = Date.now();
+  window.open(`https://wa.me/${c ? telWA(c.telefono) : ''}?text=${encodeURIComponent(textoComprobanteVenta(grupoComprobante(actual)))}`, '_blank', 'noopener');
+}
+// Abrir un comprobante NO gasta número: sin número es una vista previa (borrador). El número se asigna al imprimir o compartir.
 function abrirComprobante(id) {
   const v = ventas.find(x => x.id === id); if (!v) return;
-  hoja('Comprobante de venta', `${comprobanteHTML(grupoComprobante(v))}<div class="btn-row no-print"><button class="btn btn-teal" data-act="imprimir-doc" data-id="${esc(v.id)}">Imprimir</button><button class="btn btn-ghost" data-act="cerrar">Cerrar</button></div>`);
+  hoja('Comprobante de venta', `${comprobanteHTML(grupoComprobante(v))}<div class="btn-row no-print"><button class="btn btn-wa" data-act="compartir-doc" data-id="${esc(v.id)}">Enviar por WhatsApp</button><button class="btn btn-teal" data-act="imprimir-doc" data-id="${esc(v.id)}">Imprimir</button><button class="btn btn-ghost" data-act="cerrar">Cerrar</button></div>`);
 }
 // Imprime un comprobante de venta: si aún no tiene número se le asigna antes (y si no se puede guardar, no se imprime).
 function imprimirComprobante(id) {
@@ -1315,7 +1399,7 @@ const usuarioActual = () => { const e = empleadoActual(); return e ? e.nombre : 
 const registroPor = () => (acceso.exigir ? { por: usuarioActual() } : {});
 
 // Cada acción de la app está en una de las dos listas (una prueba lo exige): lo que cualquiera puede hacer y lo que solo es del dueño.
-const ACCIONES_LIBRES = new Set(['ir', 'cerrar', 'paso', 'comprobante', 'comprobante-compra', 'imprimir-doc', 'caja-gasto', 'caja-ingreso', 'caja-dia', 'cliente-nuevo', 'cliente-ver', 'cliente-wa', 'abonar', 'pagar', 'pagar-proveedor', 'pagar-compra-completa', 'lista-precios', 'lp-copiar', 'lp-wa', 'imprimir', 'entrada-modo', 'sesion-salir', 'turno-entrar', 'turno-recargar']);
+const ACCIONES_LIBRES = new Set(['ir', 'cerrar', 'paso', 'comprobante', 'comprobante-compra', 'compartir-doc', 'imprimir-doc', 'caja-gasto', 'caja-ingreso', 'caja-dia', 'cliente-nuevo', 'cliente-ver', 'cliente-wa', 'abonar', 'pagar', 'pagar-proveedor', 'pagar-compra-completa', 'lista-precios', 'lp-copiar', 'lp-wa', 'imprimir', 'entrada-modo', 'sesion-salir', 'turno-entrar', 'turno-recargar']);
 const ACCIONES_DUENO = new Set(['graf-tipo', 'caja-cierre', 'caja-anular', 'proveedor-nuevo', 'proveedor-ver', 'proveedor-editar', 'cliente-editar', 'venta-anular', 'entrada-anular', 'ajuste-anular', 'prod-nuevo', 'prod-editar', 'perdida', 'periodo', 'ref', 'csv', 'json-export', 'json-import', 'borrar-todo', 'sheets-enviar', 'sheets-restaurar', 'sheets-clientes', 'sheets-desconectar', 'sheets-script', 'sheets-ayuda', 'emp-nuevo', 'emp-pin', 'emp-activo', 'emp-exigir', 'emp-recargar', 'horas-rango', 'horas-recargar', 'horas-corregir', 'horas-agregar']);
 const VISTAS_DUENO = new Set(['productos', 'proveedores', 'graficos', 'reportes', 'respaldo', 'sheets', 'ajustes', 'empleados', 'horas']);
 // Quita de la pantalla lo que el empleado no puede usar (botones de anular, enlaces a vistas del dueño…).
@@ -1681,7 +1765,7 @@ function salidaNetaCaja(ref, refTipo) {
 // ¿Se anotó algo en la caja para esta venta o compra? Si no, es anterior a la caja (o se pagó con dinero ajeno a ella).
 const tieneAsientos = (ref, refTipo) => movimientos.some(m => m.ref === ref && m.refTipo === refTipo);
 // Efectivo que se cobró de una venta (lo que debió entrar a la caja): un abono sin medio (dato anterior) se toma como efectivo.
-const efectivoDeVenta = v => (v.tipoPago === 'credito' ? redondear((v.abonos || []).filter(a => a.medio !== 'transferencia').reduce((s, a) => s + a.monto, 0)) : (v.medio === 'transferencia' ? 0 : (v.pagado || 0)));
+const efectivoDeVenta = v => (v.tipoPago === 'credito' ? redondear((v.abonos || []).filter(a => esEfectivo(a.medio)).reduce((s, a) => s + a.monto, 0)) : (esEfectivo(v.medio) ? cobradoContado(v) : 0));
 const badgeCierre = c => (c.diferencia === 0 ? '<span class="badge ok">Cuadró</span>' : `<span class="badge ${c.diferencia > 0 ? 'low' : 'out'}">${c.diferencia > 0 ? 'Sobran' : 'Faltan'} ${money(Math.abs(c.diferencia))}</span>`);
 
 let cajaDia = '';
@@ -1696,6 +1780,7 @@ VISTAS.caja = () => {
       <button class="btn btn-teal" type="submit">Activar caja</button>
     </form>`;
   const dia = cajaDia || hoy(), esHoy = dia === hoy();
+  const cobros = cobrosPorMedio(dia, dia);
   const delDia = movimientos.filter(m => m.fecha === dia).sort((a, b) => b.id - a.id);
   const entro = redondear(delDia.filter(m => m.tipo === 'ingreso' && m.origen !== 'apertura').reduce((s, m) => s + m.monto, 0));
   const salio = redondear(delDia.filter(m => m.tipo === 'egreso').reduce((s, m) => s + m.monto, 0));
@@ -1718,6 +1803,7 @@ VISTAS.caja = () => {
       <div class="btn-row"><button class="btn btn-teal" data-act="caja-cierre">Cerrar la caja (contar)</button></div>` : ''}
     </section>
     <div class="period-nav no-print"><button class="icon-btn" data-act="caja-dia" data-d="-1" aria-label="Día anterior">&lsaquo;</button><div class="lbl">${esHoy ? 'Hoy · ' : ''}${verFecha(dia)}</div><button class="icon-btn" data-act="caja-dia" data-d="1" aria-label="Día siguiente" ${esHoy ? 'disabled' : ''}>&rsaquo;</button></div>
+    ${cobrosMedioHTML(esHoy ? 'Cobrado hoy' : 'Cobrado ese día', cobros)}
     <section class="card"><h3>Movimientos del día</h3>
       ${delDia.length ? `<div class="list">${delDia.map(m => `<div class="row${m.origen === 'anulacion' || !pendientes.has(m) ? ' dim' : ''}"><div class="main"><div class="t">${esc(m.concepto)}</div><div class="s">${esc(ORIGEN_TXT[m.origen] || m.origen)} · ${esc(m.por)}</div></div><div class="r"><strong class="${m.tipo === 'ingreso' ? 'pos' : 'neg'}">${m.tipo === 'ingreso' ? '+' : '−'}${money(m.monto)}</strong>${m.origen === 'manual' && pendientes.has(m) ? `<br><button class="link-btn" data-act="caja-anular" data-id="${esc(m.id)}">Anular</button>` : ''}</div></div>`).join('')}</div>` : '<p class="empty">No hubo movimientos este día.</p>'}
     </section>
@@ -1756,10 +1842,11 @@ function formMovimientoCaja(tipo, previo = {}) {
 
 let cerrandoCaja = false;
 function formCierreCaja(previo = {}) {
-  const esperado = saldoCaja();
+  const esperado = saldoCaja(), transHoy = cobrosPorMedio(hoy(), hoy()).transferencia;
   hoja('Cerrar la caja', `
     <form id="f-cierre" novalidate>
       <p class="muted" style="margin-bottom:12px">Cuenta el dinero que hay en la caja. La app compara con lo que debería haber.</p>
+      ${transHoy > 0 ? `<p class="muted seg-nota">Hoy también entraron <strong>${money(transHoy)} por transferencia</strong>: ese dinero está en el banco, no en la caja, así que no lo cuentes aquí.</p>` : ''}
       <div class="stats" style="margin-bottom:12px"><div class="stat"><div class="n">${money(esperado)}</div><div class="l">Debería haber</div></div><div class="stat"><div class="n" id="ci-dif" aria-live="polite">—</div><div class="l">Diferencia</div></div></div>
       <label class="field"><span>Dinero contado</span><input id="ci-contado" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="${esc(previo.contado)}"></label>
       <label class="field"><span>Nota (opcional)</span><input id="ci-nota" type="text" maxlength="200" autocomplete="off" value="${esc(previo.nota)}"></label>
@@ -1908,6 +1995,7 @@ let periodo = 'semana', refFecha = hoy();
 VISTAS.reportes = () => {
   const r = rangoPeriodo(periodo, refFecha);
   const en = f => f >= r.ini && f <= r.fin;
+  const cobros = cobrosPorMedio(r.ini, r.fin);
   const ent = entradas.filter(e => en(e.fecha)), ven = ventas.filter(v => en(v.fecha)), per = ajustes.filter(a => en(a.fecha));
   const totCompras = ent.reduce((s, e) => s + e.total, 0), totVentas = ven.reduce((s, v) => s + v.total, 0);
   const gan = totVentas - ven.reduce((s, v) => s + costoVenta(v), 0);
@@ -1931,6 +2019,10 @@ VISTAS.reportes = () => {
         <div class="stat"><div class="n">${money(totCompras)}</div><div class="l">Compras del período</div></div>
         <div class="stat ${porCobrar > 0 ? 'red' : ''}"><div class="n">${money(porCobrar)}</div><div class="l">Quedó por cobrar</div></div>
         <div class="stat ${porPagar > 0 ? 'red' : ''}"><div class="n">${money(porPagar)}</div><div class="l">Quedó por pagar</div></div>
+      </div>
+      <div class="stats" style="margin-bottom:16px">
+        <div class="stat teal"><div class="n">${money(cobros.efectivo)}</div><div class="l">Cobrado en efectivo</div></div>
+        <div class="stat"><div class="n">${money(cobros.transferencia)}</div><div class="l">Cobrado por transferencia</div></div>
       </div>
       <div class="sec-title">Ventas</div>${gVen.length ? tabla(['Producto', 'Cant.', 'Total', 'Ganancia'], gVen.map(([id, o]) => `<tr><td>${nombre(id)}</td><td class="num">${num(o.c)}</td><td class="num">${money(o.t)}</td><td class="num ${o.t - o.k < 0 ? 'neg' : ''}">${money(o.t - o.k)}</td></tr>`), ['Total', num(gVen.reduce((s, [, o]) => s + o.c, 0)), money(totVentas), money(gan)]) : '<p class="empty">Sin ventas en este período.</p>'}
       <div class="sec-title" style="margin-top:18px">Compras y llegadas</div>${gEnt.length ? tabla(['Producto', 'Cant.', 'Valor'], gEnt.map(([id, o]) => `<tr><td>${nombre(id)}</td><td class="num">${num(o.c)}</td><td class="num">${money(o.t)}</td></tr>`), ['Total', num(gEnt.reduce((s, [, o]) => s + o.c, 0)), money(totCompras)]) : '<p class="empty">Sin compras en este período.</p>'}
@@ -2424,6 +2516,7 @@ const ACCIONES = {
   'graf-tipo': el => { grafTipo = el.dataset.t; repintar(); },
   comprobante: el => abrirComprobante(Number(el.dataset.id)),
   'comprobante-compra': el => abrirComprobanteCompra(Number(el.dataset.id)),
+  'compartir-doc': el => compartirComprobante(Number(el.dataset.id)),
   'imprimir-doc': el => { const id = el && el.dataset ? Number(el.dataset.id) : NaN; if (id && el.dataset.tipo === 'compra') imprimirComprobanteCompra(id); else if (id) imprimirComprobante(id); else imprimirDocumento(); },
   'caja-gasto': () => formMovimientoCaja('egreso'),
   'caja-ingreso': () => formMovimientoCaja('ingreso'),
